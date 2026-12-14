@@ -1,0 +1,14 @@
+FROM node:20-alpine AS frontend-builder
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN VITE_OUT_DIR=dist npm run build
+
+# Reuse the verified runtime dependencies; application code comes from this Git checkout.
+FROM xianyu-super-butler:rollback-20261214-210741
+WORKDIR /app
+COPY . /app
+COPY --from=frontend-builder /frontend/dist /app/static
+RUN chmod +x /app/entrypoint.sh
+LABEL deployment.source="https://github.com/sah521/xianyu-super-butler" deployment.revision="576daaf9ab0b9cf7d0c3cd3f991f1460c7d7f5e9"

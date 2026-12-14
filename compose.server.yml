@@ -3,7 +3,7 @@ services:
     image: xianyu-super-butler:source-576daaf
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.server
     pull_policy: never
     container_name: xianyu-super-butler
     restart: unless-stopped
