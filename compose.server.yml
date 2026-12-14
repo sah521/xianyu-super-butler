@@ -1,0 +1,29 @@
+services:
+  app:
+    image: xianyu-super-butler:source-576daaf
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: never
+    container_name: xianyu-super-butler
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:9000:8080"
+    volumes:
+      - /opt/xianyu-super-butler/data:/app/data
+      - /opt/xianyu-super-butler/logs:/app/logs
+      - /opt/xianyu-super-butler/backups:/app/backups
+    environment:
+      TZ: Asia/Shanghai
+      DB_PATH: /app/data/xianyu_data.db
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AUTO_REPLY_ENABLED: "true"
+      AUTO_DELIVERY_ENABLED: "false"
+      AI_REPLY_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
