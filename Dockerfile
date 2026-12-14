@@ -18,6 +18,8 @@ RUN VITE_OUT_DIR=dist npm run build
 
 FROM base AS builder
 
+RUN sed -i "s|http://deb.debian.org/debian|https://mirrors.cloud.tencent.com/debian|g; s|http://deb.debian.org/debian-security|https://mirrors.cloud.tencent.com/debian-security|g" /etc/apt/sources.list.d/debian.sources
+
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ca-certificates && \
     rm -rf /var/lib/apt/lists/*
@@ -35,6 +37,8 @@ COPY . .
 COPY --from=frontend-builder /frontend/dist ./static
 
 FROM base AS runtime
+
+RUN sed -i "s|http://deb.debian.org/debian|https://mirrors.cloud.tencent.com/debian|g; s|http://deb.debian.org/debian-security|https://mirrors.cloud.tencent.com/debian-security|g" /etc/apt/sources.list.d/debian.sources
 
 LABEL maintainer="23Star" \
       version="3.0.0-beta" \
