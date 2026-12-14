@@ -290,6 +290,7 @@ build/
 *.md
 !README.md
 !CHANGELOG.md
+!更新日志.md
 !CONTRIBUTING.md
 !LICENSE.md
 !STAR_HISTORY.md
