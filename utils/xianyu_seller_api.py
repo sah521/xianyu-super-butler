@@ -23,6 +23,7 @@ from loguru import logger
 from utils import risk_control
 from utils.xianyu_utils import generate_sign, trans_cookies
 from utils.user_agents import CHROME_UA
+from app.specification import canonicalize_specification
 
 
 # 卖家端接口在部分字段上与买家端行为不同，调用方需注意：
@@ -61,7 +62,7 @@ def _sku_row_name(row: Dict[str, Any]) -> str:
 
 
 def normalize_sku_rows(rows: Any) -> List[Dict[str, Any]]:
-    """把平台 SKU 数组归一化成 ``{platform_sku_id, name}``，过滤无身份的行。"""
+    """保留 SKU 的完整规格类型和值；只有类型明确时才生成可用于绑定的组合。"""
     options: List[Dict[str, Any]] = []
     seen = set()
     for row in rows if isinstance(rows, list) else []:
@@ -75,7 +76,24 @@ def normalize_sku_rows(rows: Any) -> List[Dict[str, Any]]:
         if identity in seen:
             continue
         seen.add(identity)
-        options.append({"platform_sku_id": sku_id, "name": name})
+        properties = row.get("propertyList") or row.get("properties") or []
+        pairs = []
+        for prop in properties if isinstance(properties, list) else []:
+            if not isinstance(prop, dict):
+                continue
+            key = str(prop.get("propertyText") or prop.get("propertyName") or "").strip()
+            value = str(
+                prop.get("actualValueText") or prop.get("valueText")
+                or prop.get("value") or prop.get("string") or ""
+            ).strip()
+            if key and value:
+                pairs.append(f"{key}={value}")
+        spec_text = ""
+        if pairs and len(pairs) == len(properties):
+            canonical_key, _ = canonicalize_specification(" | ".join(pairs))
+            if canonical_key:
+                spec_text = " | ".join(pairs)
+        options.append({"platform_sku_id": sku_id, "name": name, "spec_text": spec_text})
     return options
 
 
@@ -958,12 +976,16 @@ def parse_consign_render(data: Dict[str, Any]) -> Dict[str, Any]:
 
     spec_name = ""
     spec_value = ""
+    spec_pairs = []
     for line in item_vo.get("itemInfoLines") or []:
         key = _text(line.get("key"))
         if key and key != "商品ID":
-            spec_name = key
-            spec_value = _text(line.get("value"))
-            break
+            value = _text(line.get("value"))
+            if value:
+                spec_pairs.append(f"{key}={value}")
+                if not spec_name:
+                    spec_name = key
+                    spec_value = value
 
     return {
         "order_id": _text(common.get("orderId")),
@@ -971,6 +993,7 @@ def parse_consign_render(data: Dict[str, Any]) -> Dict[str, Any]:
         "item_title": _text(item_vo.get("title")),
         "spec_name": spec_name,
         "spec_value": spec_value,
+        "spec_text": " | ".join(spec_pairs),
         "buy_num": price.get("buyNum") or 1,
         "auction_price": _text(price.get("auctionPrice")),
         "receiver_name": _text(buyer.get("name")),

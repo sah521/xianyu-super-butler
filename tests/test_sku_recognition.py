@@ -28,6 +28,16 @@ class ClassifySkuDiscoveryErrorTests(unittest.TestCase):
 
 
 class NormalizeSkuRowsTests(unittest.TestCase):
+    def test_same_value_with_different_types_remains_distinct(self):
+        rows = normalize_sku_rows([
+            {"skuId": "11", "propertyList": [{"propertyText": "测试", "actualValueText": "天卡"}]},
+            {"skuId": "12", "propertyList": [{"propertyText": "周期", "actualValueText": "天卡"}]},
+        ])
+
+        self.assertEqual(rows[0]["spec_text"], "测试=天卡")
+        self.assertEqual(rows[1]["spec_text"], "周期=天卡")
+        self.assertNotEqual(rows[0]["spec_text"], rows[1]["spec_text"])
+
     def test_property_list_is_joined_and_numeric_ids_become_strings(self):
         rows = normalize_sku_rows([
             {
@@ -41,7 +51,7 @@ class NormalizeSkuRowsTests(unittest.TestCase):
 
         self.assertEqual(
             rows,
-            [{"platform_sku_id": "6283316031481", "name": "蓝色 / XL"}],
+            [{"platform_sku_id": "6283316031481", "name": "蓝色 / XL", "spec_text": "颜色=蓝色 | 尺码=XL"}],
         )
 
     def test_rows_without_identity_are_filtered_and_duplicates_dropped(self):
@@ -56,8 +66,8 @@ class NormalizeSkuRowsTests(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"platform_sku_id": "1", "name": "A"},
-                {"platform_sku_id": "2", "name": "库存规格"},
+                {"platform_sku_id": "1", "name": "A", "spec_text": ""},
+                {"platform_sku_id": "2", "name": "库存规格", "spec_text": ""},
             ],
         )
 
@@ -96,7 +106,7 @@ class ItemSkuDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         api._call = fake_call
         rows = await api.search_item_skus("1001")
 
-        self.assertEqual(rows, [{"platform_sku_id": "5208283398672", "name": "蓝色 / XL"}])
+        self.assertEqual(rows, [{"platform_sku_id": "5208283398672", "name": "蓝色 / XL", "spec_text": ""}])
 
     async def test_buyer_detail_is_used_as_fallback(self):
         api = XianyuSellerAPI("account", "cookie")
@@ -127,8 +137,8 @@ class ItemSkuDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             rows,
             [
-                {"platform_sku_id": "6283316031481", "name": "首单特惠"},
-                {"platform_sku_id": "6283316031482", "name": "补差价专用"},
+                {"platform_sku_id": "6283316031481", "name": "首单特惠", "spec_text": ""},
+                {"platform_sku_id": "6283316031482", "name": "补差价专用", "spec_text": ""},
             ],
         )
 

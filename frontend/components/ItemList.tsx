@@ -25,6 +25,7 @@ import {
 } from '../types';
 import {
   createManualItem,
+  DeliverySkuOption,
   deleteItem,
   deleteShippingRule,
   getAccountDetails,
@@ -506,6 +507,31 @@ const ItemList: React.FC = () => {
       ...current,
       variants: [...current.variants, createEmptyVariant(current.variants.length)],
     }));
+  };
+
+  const fillRecognizedVariants = (options: DeliverySkuOption[]) => {
+    const complete = options.filter(option => option.platform_sku_id && option.spec_text);
+    if (!complete.length) return;
+    setDeliveryForm(current => {
+      const recognized = complete.map(option => {
+        const existing = current.variants.find(variant =>
+          variant.platformSkuId === option.platform_sku_id
+          || variant.specText.trim() === option.spec_text?.trim()
+        );
+        return {
+          ...(existing || createEmptyVariant()),
+          displayName: option.name,
+          specText: option.spec_text || '',
+          platformSkuId: option.platform_sku_id || '',
+        };
+      });
+      const remaining = current.variants.filter(variant =>
+        (variant.cardId || variant.platformSkuId || variant.specText.trim())
+        && !recognized.some(row => row.clientId === variant.clientId)
+      );
+      return { ...current, isMultiSpec: true, variants: [...recognized, ...remaining] };
+    });
+    setNotice({ type: 'success', message: `已填入 ${complete.length} 个完整 SKU 规格；请核对并选择对应卡券后保存` });
   };
 
   const removeDeliveryVariant = (clientId: string) => {
@@ -1141,7 +1167,7 @@ const ItemList: React.FC = () => {
                     </p>
                   </div>
 
-                  <SkuRecognitionPanel cookieId={deliveryItem.cookie_id} itemId={deliveryItem.item_id} />
+                  <SkuRecognitionPanel cookieId={deliveryItem.cookie_id} itemId={deliveryItem.item_id} onRecognized={fillRecognizedVariants} />
 
                   <div className="space-y-3">
                     {(deliveryForm.isMultiSpec

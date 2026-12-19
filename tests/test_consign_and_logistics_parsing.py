@@ -45,6 +45,18 @@ class ParseConsignRenderTests(unittest.TestCase):
         self.assertEqual(parsed["spec_name"], "规格")
         self.assertEqual(parsed["spec_value"], "软件安装包/序列号/激活码")
 
+    def test_keeps_all_specification_dimensions(self):
+        data = self._data()
+        data["bizOrderInfoList"][0]["itemVO"]["itemInfoLines"] = [
+            {"key": "商品ID", "value": "8800000000001"},
+            {"key": "测试", "value": "天卡"},
+            {"key": "周期", "value": "周卡"},
+        ]
+
+        parsed = parse_consign_render(data)
+
+        self.assertEqual(parsed["spec_text"], "测试=天卡 | 周期=周卡")
+
     def test_receiver_info_is_extracted(self):
         parsed = parse_consign_render(self._data())
 

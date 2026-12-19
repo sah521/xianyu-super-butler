@@ -5941,6 +5941,7 @@ async def get_delivery_sku_options(item_id: str, cookie_id: str, current_user: D
     warning = ""
     retry_after_seconds = 0
     discovery_error = ""
+    discovered: List[Dict[str, Any]] = []
     api = XianyuSellerAPI(cookie_id, cookies_str)
     try:
         discovered = await api.search_item_skus(item_id)
@@ -5968,6 +5969,13 @@ async def get_delivery_sku_options(item_id: str, cookie_id: str, current_user: D
     options = db_manager.list_delivery_sku_options(cookie_id, item_id)
     if detection_status == "error" and not options:
         raise HTTPException(status_code=502, detail=f"闲鱼商家 SKU 接口调用失败：{discovery_error}")
+    discovered_specs = {
+        str(row.get("platform_sku_id")): row.get("spec_text", "")
+        for row in (discovered if detection_status == "ok" else [])
+        if row.get("platform_sku_id")
+    }
+    for option in options:
+        option["spec_text"] = discovered_specs.get(str(option.get("platform_sku_id")), "")
     result: Dict[str, Any] = {"item_id": item_id, "options": options, "detection_status": detection_status}
     if warning:
         result["warning"] = warning
@@ -6019,9 +6027,16 @@ async def buyer_test_delivery_sku_options(item_id: str, cookie_id: str,
     finally:
         await api.close()
 
+    discovered_specs = {
+        str(row.get("platform_sku_id")): row.get("spec_text", "")
+        for row in discovered if row.get("platform_sku_id")
+    }
+    options = db_manager.list_delivery_sku_options(cookie_id, item_id)
+    for option in options:
+        option["spec_text"] = discovered_specs.get(str(option.get("platform_sku_id")), "")
     return {
         "item_id": item_id,
-        "options": db_manager.list_delivery_sku_options(cookie_id, item_id),
+        "options": options,
         "detection_status": "ok",
         "test_only": True,
     }

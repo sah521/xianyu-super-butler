@@ -105,46 +105,44 @@ async def fetch_order_detail_direct(
                 if comp.get("render") == "orderInfoVO":
                     item_info = (comp.get("data") or {}).get("itemInfo") or {}
                     sku_info = item_info.get("skuInfo", "")
-                    if sku_info and ":" in sku_info:
-                        parts = sku_info.split(":", 1)
-                        result["spec_name"] = parts[0].strip()
-                        result["spec_value"] = parts[1].strip() if len(parts) > 1 else ""
-                        logger.debug(
-                            f"【{cookie_id}】订单 {order_id} 从 order.detail 获取规格: "
-                            f"{result['spec_name']}={result['spec_value']}"
-                        )
+                    if sku_info:
+                        from app.specification import canonicalize_specification, specification_text
+                        canonical_key, payload = canonicalize_specification(sku_info)
+                        if canonical_key and payload:
+                            result["spec_name"], result["spec_value"] = next(iter(payload.items()))
+                            result["spec_payload"] = payload
+                            result["spec_text"] = specification_text(payload)
+                            logger.debug(
+                                f"【{cookie_id}】订单 {order_id} 从 order.detail 获取规格: "
+                                f"{result['spec_text']}"
+                            )
                     break
         except (SellerApiError, Exception) as exc:
             logger.debug(f"【{cookie_id}】订单 {order_id} order.detail 查询失败: {exc}")
 
-        # 规格信息的备用来源：发货页渲染接口的 itemInfoLines
-        if not result.get("spec_value"):
-            try:
-                render = parse_consign_render(await api.get_consign_render(order_id))
-                for key in (
-                    "spec_name",
-                    "spec_value",
-                    "need_serial_number",
-                    "need_upload_report",
-                    "support_consign_type",
-                ):
-                    if render.get(key) not in (None, "", []):
-                        result[key] = render[key]
-                # 列表接口缺字段时用渲染接口补齐
-                for key in (
-                    "item_id",
-                    "item_title",
-                    "receiver_name",
-                    "receiver_phone",
-                    "receiver_address",
-                    "auction_price",
-                ):
-                    if not result.get(key) and render.get(key):
-                        result[key] = render[key]
-                if not result.get("buy_num"):
-                    result["buy_num"] = render.get("buy_num") or 1
-            except SellerApiError as exc:
-                logger.debug(f"【{cookie_id}】订单 {order_id} 发货页渲染失败: {exc}")
+        # 买家订单详情可能只给一维；同时读取发货页，优先保留维度更多的组合。
+        try:
+            render = parse_consign_render(await api.get_consign_render(order_id))
+            render_spec = render.get("spec_text") or ""
+            buyer_spec = result.get("spec_text") or ""
+            if render_spec and (
+                not buyer_spec or render_spec.count(" | ") > buyer_spec.count(" | ")
+            ):
+                for key in ("spec_name", "spec_value", "spec_text"):
+                    result[key] = render.get(key) or ""
+                from app.specification import canonicalize_specification
+                _, result["spec_payload"] = canonicalize_specification(render_spec)
+            for key in (
+                "need_serial_number", "need_upload_report", "support_consign_type",
+                "item_id", "item_title", "receiver_name", "receiver_phone",
+                "receiver_address", "auction_price",
+            ):
+                if not result.get(key) and render.get(key) not in (None, "", []):
+                    result[key] = render[key]
+            if not result.get("buy_num"):
+                result["buy_num"] = render.get("buy_num") or 1
+        except SellerApiError as exc:
+            logger.debug(f"【{cookie_id}】订单 {order_id} 发货页渲染失败: {exc}")
     except Exception as e:
         logger.warning(f"【{cookie_id}】订单 {order_id} 直连获取异常: {e}")
     finally:

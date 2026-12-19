@@ -697,7 +697,7 @@ const AccountList: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                    {blockedState && <span className="status-badge bg-red-100 text-red-700">{blockedState.verification_type === 'slider' ? '滑块验证' : blockedState.verification_type === 'face' ? '人脸验证' : '平台风控'}{blockedState.blocked ? ` · ${Math.max(1, Math.ceil(blockedState.remaining_seconds / 60))} 分钟` : ''}</span>}
                    {account.auto_confirm && <span className="status-badge status-badge-warning flex items-center gap-1.5"><MessageSquare className="w-3 h-3"/> 自动确认</span>}
-                   {account.pause_duration > 0 && <span className="status-badge status-badge-info flex items-center gap-1.5"><Clock className="w-3 h-3"/> 暂停 {account.pause_duration} 分钟</span>}
+                   {account.pause_duration > 0 && <span className="status-badge status-badge-info flex items-center gap-1.5"><Clock className="w-3 h-3"/> 人工回复后暂停 {account.pause_duration} 分钟</span>}
                 </div>
                 {/* 登录态过期给出明确动作，只挂一个徽标用户不知道该做什么 */}
                 {account.runtime_state === 'need_relogin' && (
@@ -973,7 +973,7 @@ const AccountList: React.FC = () => {
               <div>
                 <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
                   <Clock className="w-4 h-4 text-blue-500" />
-                  暂停处理时长（分钟）
+                  人工回复后暂停时长（分钟）
                 </label>
                 <input
                   type="number"
@@ -981,10 +981,10 @@ const AccountList: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, pause_duration: parseInt(e.target.value) || 0 })}
                   placeholder="0"
                   min="0"
-                  max="1440"
+                  max="120"
                   className="ios-input w-full rounded-md px-3 py-2.5"
                 />
-                <p className="text-xs text-gray-500 mt-1">设置后会暂停处理该账号的订单，到时间后自动恢复</p>
+                <p className="text-xs text-gray-500 mt-1">检测到当前账号发出消息后，暂停该会话的自动回复，再次发出消息会重新计时。自动发货不受影响；可设置 0～120 分钟，0 表示不暂停。保存设置不会立即开始暂停。</p>
               </div>
 
               {/* 登录信息 */}

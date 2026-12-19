@@ -3,9 +3,9 @@ import { ScanLine } from 'lucide-react';
 import { buyerTestDeliverySkuOptions, getDeliverySkuOptions, DeliverySkuDiscovery, DeliverySkuOption } from '../services/api';
 import { confirmAction } from '../services/feedback';
 
-type Props = { cookieId: string; itemId: string };
+type Props = { cookieId: string; itemId: string; onRecognized?: (options: DeliverySkuOption[]) => void };
 
-export default function SkuRecognitionPanel({ cookieId, itemId }: Props) {
+export default function SkuRecognitionPanel({ cookieId, itemId, onRecognized }: Props) {
   const [options, setOptions] = useState<DeliverySkuOption[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -20,7 +20,10 @@ export default function SkuRecognitionPanel({ cookieId, itemId }: Props) {
       const minutes = Math.max(1, Math.ceil((data.retry_after_seconds || 0) / 60));
       setMessage(`触发平台风控，请约 ${minutes} 分钟后再试`);
     } else if (data.options.length) {
-      setMessage(`已识别 ${data.options.length} 个 SKU`);
+      const missing = data.options.filter(row => !row.spec_text).length;
+      setMessage(missing
+        ? `已识别 ${data.options.length} 个 SKU，其中 ${missing} 个缺少规格类型；无法安全自动填入，请手动核对`
+        : `已识别 ${data.options.length} 个 SKU，规格已填入下方，请选择卡券`);
     } else {
       setMessage(data.warning ? `商家接口暂不可用：${data.warning}` : '暂无可识别 SKU');
     }
@@ -29,7 +32,11 @@ export default function SkuRecognitionPanel({ cookieId, itemId }: Props) {
   const discover = async () => {
     setBusy(true); setMessage('');
     try {
-      applyDiscovery(await getDeliverySkuOptions(cookieId, itemId));
+      const data = await getDeliverySkuOptions(cookieId, itemId);
+      applyDiscovery(data);
+      if (data.detection_status === 'ok' && data.options.length && data.options.every(row => row.spec_text)) {
+        onRecognized?.(data.options);
+      }
     } catch (error) {
       setDetectionStatus(''); setMessage(error instanceof Error ? error.message : 'SKU 识别失败');
     } finally {
@@ -45,7 +52,11 @@ export default function SkuRecognitionPanel({ cookieId, itemId }: Props) {
     if (!confirmed) return;
     setBusy(true); setMessage('');
     try {
-      applyDiscovery(await buyerTestDeliverySkuOptions(cookieId, itemId));
+      const data = await buyerTestDeliverySkuOptions(cookieId, itemId);
+      applyDiscovery(data);
+      if (data.detection_status === 'ok' && data.options.length && data.options.every(row => row.spec_text)) {
+        onRecognized?.(data.options);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '买家接口识别失败');
     } finally {
@@ -64,6 +75,6 @@ export default function SkuRecognitionPanel({ cookieId, itemId }: Props) {
       </div>
     </div>
     {message && <p className="mt-2 text-xs text-cyan-800">{message}</p>}
-    {options.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">{options.map(row => <div key={row.key} className="rounded border border-cyan-100 bg-white p-3"><p className="truncate text-xs font-semibold text-gray-800">{row.name}</p><p className="truncate font-mono text-[10px] text-gray-500">{row.key}</p></div>)}</div>}
+    {options.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">{options.map(row => <div key={row.key} className="rounded border border-cyan-100 bg-white p-3"><p className="truncate text-xs font-semibold text-gray-800">{row.name}</p>{row.spec_text && <p className="text-xs text-cyan-800">{row.spec_text}</p>}<p className="truncate font-mono text-[10px] text-gray-500">{row.key}</p></div>)}</div>}
   </section>;
 }

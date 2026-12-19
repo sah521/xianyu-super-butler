@@ -702,6 +702,7 @@ export const saveItemDeliveryConfig = async (
 export type DeliverySkuOption = {
   key: string;
   name: string;
+  spec_text?: string;
   platform_sku_id?: string;
   source?: string;
 };
