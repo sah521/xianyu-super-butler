@@ -187,6 +187,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const [items, setItems] = useState<Item[]>([]);
   const [activeAccountId, setActiveAccountId] = useState('');
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [accountUnread, setAccountUnread] = useState<Record<string, number>>({});
   // 按图片地址记录加载失败的头像，避免反复请求同一个取不到的外部地址
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
   const [activeCid, setActiveCid] = useState('');
@@ -216,6 +217,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const searchInputTouchedRef = useRef(false);
   const activeCidRef = useRef('');
   const conversationRequestRef = useRef(0);
+  const conversationOwnerRef = useRef('');
   const messageRequestRef = useRef(0);
   const localSentRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const liveRefreshRef = useRef<() => void>(() => undefined);
@@ -224,6 +226,8 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const reportedReadIdsRef = useRef<Set<string>>(new Set());
   const lastConversationsRef = useRef<Map<string, ChatConversation[]>>(new Map());
   const originalTitleRef = useRef(document.title);
+  const activeAccountIdRef = useRef(activeAccountId);
+  activeAccountIdRef.current = activeAccountId;
   // 预览 URL 的释放要按最新 state 来，所以留一份 ref 快照给卸载清理用
   const pendingImagesRef = useRef<PendingImage[]>(pendingImages);
   pendingImagesRef.current = pendingImages;
@@ -306,6 +310,109 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     setActiveCid(conversation.cid);
     setMobilePane('chat');
   };
+
+  useEffect(() => {
+    if (!activeAccountId || conversationOwnerRef.current !== activeAccountId) return;
+    setAccountUnread((current) => ({
+      ...current,
+      [activeAccountId]: conversations.reduce(
+        (sum, item) => sum + Math.max(0, item.unreadCount), 0
+      ),
+    }));
+  }, [activeAccountId, conversations]);
+
+  useEffect(() => {
+    if (!isActive || view !== 'messages') return undefined;
+    const token = window.localStorage.getItem('auth_token');
+    if (!token) return undefined;
+    const backgroundIds = accounts.map((account) => account.accountId)
+      .filter((id) => id !== activeAccountId);
+    let stopped = false;
+    const refreshers: Array<() => void> = [];
+    const cleanups = backgroundIds.map((accountId) => {
+      let socket: WebSocket | undefined;
+      let reconnectTimer: number | undefined;
+      let refreshTimer: number | undefined;
+      let followupTimer: number | undefined;
+      let attempt = 0;
+      let request = 0;
+      const refresh = async () => {
+        const currentRequest = ++request;
+        try {
+          const result = await getChatConversations(accountId, undefined, 30, true);
+          if (stopped || currentRequest !== request || activeAccountIdRef.current === accountId) return;
+          const count = (result.conversations || []).reduce((sum, conversation) => {
+            const watermark = readWatermarksRef.current[readWatermarkKey(accountId, conversation.cid)];
+            return sum + (isCoveredByReadWatermark(watermark, conversation)
+              ? 0 : Math.max(0, conversation.unreadCount));
+          }, 0);
+          setAccountUnread((current) => ({ ...current, [accountId]: count }));
+        } catch {
+          // 保留上次计数；重连或页面恢复时再补查。
+        }
+      };
+      const schedule = () => {
+        if (refreshTimer !== undefined) return;
+        refreshTimer = window.setTimeout(() => {
+          refreshTimer = undefined;
+          void refresh();
+        }, 1800);
+      };
+      const connect = () => {
+        if (stopped) return;
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        socket = new WebSocket(
+          `${protocol}//${window.location.host}/chat/live/${encodeURIComponent(accountId)}`,
+          ['chat-live', token],
+        );
+        socket.onopen = () => {
+          attempt = 0;
+          schedule();
+        };
+        socket.onmessage = (event) => {
+          try {
+            if (JSON.parse(event.data).event !== 'message') return;
+            schedule();
+            if (followupTimer === undefined) {
+              followupTimer = window.setTimeout(() => {
+                followupTimer = undefined;
+                void refresh();
+              }, 5500);
+            }
+          } catch {
+            // 忽略无效提示。
+          }
+        };
+        socket.onclose = (event) => {
+          if (stopped || event.code === 4401 || event.code === 4403) return;
+          const delay = Math.min(1000 * 2 ** attempt, 30000);
+          attempt = Math.min(attempt + 1, 5);
+          reconnectTimer = window.setTimeout(connect, delay);
+        };
+      };
+      connect();
+      void refresh();
+      refreshers.push(() => { void refresh(); });
+      return () => {
+        request += 1;
+        if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+        if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+        if (followupTimer !== undefined) window.clearTimeout(followupTimer);
+        socket?.close();
+      };
+    });
+    const resume = () => {
+      if (document.visibilityState === 'visible') refreshers.forEach((refresh) => refresh());
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      stopped = true;
+      cleanups.forEach((cleanup) => cleanup());
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+    };
+  }, [isActive, view, accounts, activeAccountId]);
 
   const conversationKey = (accountId: string, cid: string) => `${accountId}\u0000${cid}`;
 
@@ -409,6 +516,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
           : conversation;
       });
       setConversations(normalized);
+      conversationOwnerRef.current = activeAccountId;
       setActiveCid((current) => {
         // 用户已经选了会话就不要动它。会话列表是定时刷新的，一旦某次刷新
         // 因限流或数据不全而没带上当前会话，这里就会把用户强行切回第一条 ——
@@ -835,20 +943,37 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const renderMessages = () => (
     <div className="grid h-full min-h-0 overflow-hidden bg-[var(--surface)] lg:grid-cols-[356px_minmax(0,1fr)]">
       <aside className={`${mobilePane === 'chat' ? 'hidden lg:flex' : 'flex'} min-h-0 flex-col border-b border-[var(--border)] lg:border-b-0 lg:border-r`}>
-        <div className="flex h-[68px] shrink-0 items-center gap-3 border-b border-[var(--border)] px-4">
-          <select
-            value={activeAccountId}
-            onChange={(event) => setActiveAccountId(event.target.value)}
-            aria-label="消息账号"
-            className="h-10 min-w-0 flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)] outline-none focus:border-[var(--brand)]"
-          >
-            {accounts.length === 0 && <option value="">暂无账号</option>}
-            {accounts.map((account) => (
-              <option key={account.accountId} value={account.accountId}>
-                {account.connected ? '在线' : '离线'} · {accountName(account)}
-              </option>
-            ))}
-          </select>
+        <div className="flex min-h-[68px] shrink-0 items-center gap-1 border-b border-[var(--border)] px-2">
+          <div role="tablist" aria-label="消息账号" className="flex min-w-0 flex-1 gap-1 overflow-x-auto py-2">
+            {accounts.length === 0 && <span className="px-2 text-sm text-[var(--text-soft)]">暂无账号</span>}
+            {accounts.map((account) => {
+              const selected = account.accountId === activeAccountId;
+              const unread = accountUnread[account.accountId] || 0;
+              return (
+                <button
+                  key={account.accountId}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveAccountId(account.accountId)}
+                  title={`${accountName(account)} · ${account.connected ? '在线' : '离线'} · 最近 30 个会话未读 ${unread} 条`}
+                  className={`flex h-10 max-w-40 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-semibold ${
+                    selected
+                      ? 'border-[var(--brand)] bg-[var(--surface-hover)] text-[var(--brand)]'
+                      : 'border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${account.connected ? 'bg-green-500' : 'bg-gray-400'}`} />
+                  <span className="min-w-0 truncate">{accountName(account)}</span>
+                  {unread > 0 && (
+                    <span className="min-w-5 shrink-0 rounded-full bg-[var(--unread-badge)] px-1 text-center text-[10px] leading-5 text-white">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => void Promise.all([loadAccounts(), loadConversations()])}
