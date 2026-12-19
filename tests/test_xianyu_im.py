@@ -51,6 +51,7 @@ class XianyuImParserTests(unittest.TestCase):
                 "message": {
                     "messageId": "message-1",
                     "createAt": 123456,
+                    "readStatus": 2,
                     "extension": {
                         "senderUserId": "seller-1@goofish",
                         "reminderTitle": "卖家",
@@ -64,6 +65,7 @@ class XianyuImParserTests(unittest.TestCase):
         self.assertTrue(result["isSelf"])
         self.assertEqual(result["type"], "text")
         self.assertEqual(result["text"], "测试消息")
+        self.assertEqual(result["readStatus"], 2)
 
     def _text_message(self, text):
         payload = base64.b64encode(

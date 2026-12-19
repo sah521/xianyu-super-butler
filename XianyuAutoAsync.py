@@ -10268,6 +10268,21 @@ class XianyuLive:
                 logger.warning(f"消息内容: {message}")
                 return
 
+            # 40103 已读回执：1=PNM 消息 ID，2=状态 2，4=会话 ID。
+            # 只识别确定的状态，不能把普通消息的推送当成对方已读。
+            receipt_id = message.get("1")
+            if isinstance(receipt_id, list):
+                receipt_id = receipt_id[0] if receipt_id else ""
+            if (
+                isinstance(receipt_id, str)
+                and receipt_id.endswith(".PNM")
+                and str(message.get("2")) == "2"
+            ):
+                from app.chat_live_events import publish_read
+                raw_cid = str(message.get("4") or message.get("3") or "")
+                publish_read(self.cookie_id, raw_cid.split("@", 1)[0], receipt_id)
+                return
+
             # 闲鱼同步包中不少交易卡片与会话变更不含 reminderContent。
             # 这些包仍会改变会话摘要和未读数，统一提示管理页同步；
             # 客户端合并短时间内的提示，避免每个包都请求闲鱼接口。

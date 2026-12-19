@@ -485,6 +485,7 @@ export interface ChatMessage {
   text: string;
   images: string[];
   time: number;
+  readStatus?: number;
 }
 
 export interface ReplyRule {

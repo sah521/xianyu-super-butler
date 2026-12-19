@@ -221,6 +221,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const explicitlyOpenedRef = useRef('');
   const messageRequestRef = useRef(0);
   const localSentRef = useRef<Map<string, ChatMessage[]>>(new Map());
+  const readReceiptsRef = useRef<Set<string>>(new Set());
   const liveRefreshRef = useRef<() => void>(() => undefined);
   const liveRefreshTimerRef = useRef<number | undefined>(undefined);
   const readWatermarksRef = useRef<ReadWatermarks>(loadReadWatermarks());
@@ -569,7 +570,10 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
         return false;
       });
       localSentRef.current.set(key, pending);
-      setMessages([...fetched, ...pending].sort((left, right) => left.time - right.time));
+      setMessages([...fetched, ...pending].map((message) => (
+        message.isSelf && readReceiptsRef.current.has(`${accountId}:${message.messageId}`)
+          ? { ...message, readStatus: 2 } : message
+      )).sort((left, right) => left.time - right.time));
       if (isActive && view === 'messages'
         && explicitlyOpenedRef.current === readWatermarkKey(accountId, cid)
         && document.visibilityState === 'visible'
@@ -696,6 +700,16 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
         lastActivity = Date.now();
         try {
           const payload = JSON.parse(event.data);
+          if (payload.event === 'read' && typeof payload.messageId === 'string') {
+            readReceiptsRef.current.add(`${activeAccountId}:${payload.messageId}`);
+            if (!payload.cid || payload.cid === activeCidRef.current) {
+              setMessages((current) => current.map((message) => (
+                message.isSelf && message.messageId === payload.messageId
+                  ? { ...message, readStatus: 2 } : message
+              )));
+            }
+            return;
+          }
           if (payload.event === 'message') {
             refresh();
             if (followupTimer === undefined) {
@@ -1215,19 +1229,24 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
                               'h-9 w-9 shrink-0 rounded-full',
                               activeConversation.otherUserId
                             )}
-                            <div className={`max-w-[76%] rounded-md px-3.5 py-2.5 text-sm leading-6 ${
-                              message.isSelf ? 'bg-[var(--brand)] text-[var(--brand-ink)] chat-self-bubble' : 'bg-[var(--surface-strong)] text-[var(--text)]'
-                            }`}>
-                              {message.images.map((url) => (
-                                <img
-                                  key={url}
-                                  src={normalizeImageUrl(url)}
-                                  alt="聊天图片"
-                                  className="mb-2 max-h-80 max-w-full rounded object-contain last:mb-0"
-                                />
-                              ))}
-                              {message.text && (
-                                <p className="whitespace-pre-wrap break-words">{renderRichText(message.text)}</p>
+                            <div className="max-w-[76%]">
+                              <div className={`rounded-md px-3.5 py-2.5 text-sm leading-6 ${
+                                message.isSelf ? 'bg-[var(--brand)] text-[var(--brand-ink)] chat-self-bubble' : 'bg-[var(--surface-strong)] text-[var(--text)]'
+                              }`}>
+                                {message.images.map((url) => (
+                                  <img
+                                    key={url}
+                                    src={normalizeImageUrl(url)}
+                                    alt="聊天图片"
+                                    className="mb-2 max-h-80 max-w-full rounded object-contain last:mb-0"
+                                  />
+                                ))}
+                                {message.text && (
+                                  <p className="whitespace-pre-wrap break-words">{renderRichText(message.text)}</p>
+                                )}
+                              </div>
+                              {message.isSelf && message.readStatus === 2 && (
+                                <p className="mt-1 text-right text-[11px] text-[var(--text-soft)]">已读</p>
                               )}
                             </div>
                             {message.isSelf && renderAvatar(

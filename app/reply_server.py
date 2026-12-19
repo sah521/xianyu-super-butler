@@ -1511,8 +1511,8 @@ async def chat_live(websocket: WebSocket, cookie_id: str):
     try:
         while True:
             try:
-                cid = await asyncio.wait_for(queue.get(), timeout=25)
-                await websocket.send_json({"event": "message", "cid": cid})
+                event = await asyncio.wait_for(queue.get(), timeout=25)
+                await websocket.send_json(event)
             except asyncio.TimeoutError:
                 await websocket.send_json({"event": "ping"})
     except (WebSocketDisconnect, RuntimeError):

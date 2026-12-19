@@ -220,6 +220,8 @@ def parse_message(model: Dict[str, Any], my_id: str) -> Optional[Dict[str, Any]]
             "text": text,
             "images": images,
             "time": int(message.get("createAt") or message.get("time") or 0),
+            "readStatus": int(message.get("readStatus") or 0)
+            if sender_id == str(my_id) else 0,
         }
     except (TypeError, ValueError):
         return None
