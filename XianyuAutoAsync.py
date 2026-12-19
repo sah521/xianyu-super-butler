@@ -883,6 +883,9 @@ class XianyuLive:
         self.ws = None
         self._im_pending = {}
         self._im_request_lock = asyncio.Lock()
+        self._chat_identity_cache = {}
+        self._chat_identity_retry_at = {}
+        self._chat_identity_lock = asyncio.Lock()
 
         # Token刷新相关配置
         self.token_refresh_interval = TOKEN_REFRESH_INTERVAL
@@ -6957,6 +6960,69 @@ class XianyuLive:
             [int(start_timestamp), max(1, min(int(limit), 100))],
         )
         return response.get("body", {}) if isinstance(response, dict) else {}
+
+    async def get_chat_user_info(self, cid):
+        """按会话 ID 查询对方昵称和头像；失败时不影响会话列表。"""
+        cid = str(cid or "").split("@", 1)[0]
+        if not cid or not self.session or self.session.closed:
+            return {}
+        async with self._chat_identity_lock:
+            cached = self._chat_identity_cache.get(cid)
+            if cached:
+                return cached
+            if time.monotonic() < self._chat_identity_retry_at.get(cid, 0):
+                return {}
+            payload = json.dumps(
+                {"type": 0, "sessionType": 1, "sessionId": cid, "isOwner": False},
+                separators=(",", ":"),
+            )
+            for attempt in range(2):
+                timestamp = str(int(time.time() * 1000))
+                token = trans_cookies(self.cookies_str).get("_m_h5_tk", "").split("_")[0]
+                params = {
+                    "jsv": "2.7.2", "appKey": "34839810", "t": timestamp,
+                    "sign": generate_sign(timestamp, token, payload), "v": "4.0",
+                    "type": "originaljson", "accountSite": "xianyu",
+                    "dataType": "json", "api": "mtop.taobao.idlemessage.pc.user.query",
+                    "sessionOption": "AutoLoginOnly", "spm_cnt": "a21ybx.im.0.0",
+                }
+                headers = {
+                    "accept": "application/json",
+                    "content-type": "application/x-www-form-urlencoded",
+                    "origin": "https://www.goofish.com",
+                    "referer": "https://www.goofish.com/",
+                    "user-agent": CHROME_UA,
+                    "cookie": self.cookies_str.replace("\n", "").replace("\r", ""),
+                }
+                try:
+                    async with self.session.post(
+                        "https://h5api.m.goofish.com/h5/mtop.taobao.idlemessage.pc.user.query/4.0/",
+                        params=params, data={"data": payload}, headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=5),
+                    ) as response:
+                        result = await response.json(content_type=None)
+                        await self._merge_mtop_response_cookies(response, "聊天用户查询")
+                    if any("SUCCESS" in str(value) for value in result.get("ret", [])):
+                        user = result.get("data", {}).get("userInfo") or {}
+                        identity = {
+                            "name": str(user.get("fishNick") or user.get("nick") or "").strip(),
+                            "avatar": str(user.get("logo") or "").strip(),
+                        }
+                        if identity["name"] or identity["avatar"]:
+                            self._chat_identity_cache[cid] = identity
+                            return identity
+                        break
+                    if attempt == 0 and any(
+                        "TOKEN" in str(value).upper() or "SESSION_EXPIRED" in str(value).upper()
+                        for value in result.get("ret", [])
+                    ):
+                        continue
+                    break
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                    logger.debug(f"【{self.cookie_id}】聊天用户资料查询失败: {type(exc).__name__}")
+                    break
+            self._chat_identity_retry_at[cid] = time.monotonic() + 300
+            return {}
 
     async def get_im_messages(self, cid, start_timestamp=None, limit=20):
         if start_timestamp is None:

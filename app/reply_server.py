@@ -1554,6 +1554,35 @@ async def get_chat_conversations(
         parsed = parse_conversation(raw, my_id)
         if parsed:
             conversations.append(parsed)
+    # 昵称和头像在会话列表里经常缺失。先用账号内缓存补齐，再限量查询平台。
+    if instance is not None:
+        cache = getattr(instance, "_chat_identity_cache", {})
+        for conversation in conversations:
+            identity = cache.get(conversation["cid"], {})
+            if identity.get("name"):
+                conversation["otherUserName"] = identity["name"]
+            if identity.get("avatar"):
+                conversation["otherUserAvatar"] = identity["avatar"]
+        missing = [
+            conversation for conversation in conversations
+            if (not conversation["otherUserName"] or not conversation["otherUserAvatar"])
+            and conversation["cid"] not in cache
+            and time.monotonic() >= getattr(instance, "_chat_identity_retry_at", {}).get(
+                conversation["cid"], 0
+            )
+        ][:2]
+        for conversation in missing:
+            try:
+                identity = await _run_on_account_loop(
+                    cookie_id,
+                    lambda account, cid=conversation["cid"]: account.get_chat_user_info(cid),
+                )
+            except HTTPException:
+                break
+            if identity.get("name"):
+                conversation["otherUserName"] = identity["name"]
+            if identity.get("avatar"):
+                conversation["otherUserAvatar"] = identity["avatar"]
     return {
         "success": True,
         "data": {
