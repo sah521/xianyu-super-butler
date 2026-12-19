@@ -10202,13 +10202,13 @@ class XianyuLive:
                 logger.warning(f"消息内容: {message}")
                 return
 
-            # 平台消息刚解密就提醒管理页面；订单详情等后续处理可能耗时。
-            if self.is_chat_message(message):
-                payload = message.get("1")
-                raw_cid = payload.get("2") if isinstance(payload, dict) else None
-                if raw_cid:
-                    from app.chat_live_events import publish
-                    publish(self.cookie_id, str(raw_cid).split("@")[0])
+            # 闲鱼同步包中不少交易卡片与会话变更不含 reminderContent。
+            # 这些包仍会改变会话摘要和未读数，统一提示管理页同步；
+            # 客户端合并短时间内的提示，避免每个包都请求闲鱼接口。
+            from app.chat_live_events import publish
+            payload = message.get("1")
+            raw_cid = payload.get("2") if isinstance(payload, dict) else None
+            publish(self.cookie_id, str(raw_cid).split("@")[0] if raw_cid else "")
 
             # 【消息接收标识】记录收到消息的时间，用于控制Cookie刷新
             self.last_message_received_time = time.time()

@@ -215,6 +215,8 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputTouchedRef = useRef(false);
   const activeCidRef = useRef('');
+  const conversationRequestRef = useRef(0);
+  const messageRequestRef = useRef(0);
   const localSentRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const liveRefreshRef = useRef<() => void>(() => undefined);
   const liveRefreshTimerRef = useRef<number | undefined>(undefined);
@@ -358,6 +360,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   };
 
   const loadConversations = async (silent = false) => {
+    const requestNumber = ++conversationRequestRef.current;
     if (!activeAccountId) {
       setConversations([]);
       return;
@@ -365,6 +368,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     if (!silent) setConversationsLoading(true);
     try {
       const result = await getChatConversations(activeAccountId);
+      if (requestNumber !== conversationRequestRef.current) return;
       const incoming = result.conversations || [];
       const previous = lastConversationsRef.current.get(activeAccountId);
       if (previous && browserAlerts && document.visibilityState === 'hidden'
@@ -423,6 +427,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   };
 
   const loadMessages = async (silent = false) => {
+    const requestNumber = ++messageRequestRef.current;
     if (!activeAccountId || !activeCid) {
       setMessages([]);
       return;
@@ -432,7 +437,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     if (!silent) setMessagesLoading(true);
     try {
       const result = await getChatMessages(accountId, cid);
-      if (activeCidRef.current !== cid) return;
+      if (activeCidRef.current !== cid || requestNumber !== messageRequestRef.current) return;
       const fetched = result.messages || [];
       const key = conversationKey(accountId, cid);
       const matchedRemote = new Set<number>();
@@ -549,8 +554,11 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     let lastActivity = Date.now();
     let attempt = 0;
     const refresh = () => {
-      if (liveRefreshTimerRef.current !== undefined) window.clearTimeout(liveRefreshTimerRef.current);
-      liveRefreshTimerRef.current = window.setTimeout(() => liveRefreshRef.current(), 800);
+      if (liveRefreshTimerRef.current !== undefined) return;
+      liveRefreshTimerRef.current = window.setTimeout(() => {
+        liveRefreshTimerRef.current = undefined;
+        liveRefreshRef.current();
+      }, 1800);
     };
     const connect = () => {
       if (stopped) return;
