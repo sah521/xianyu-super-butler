@@ -215,6 +215,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputTouchedRef = useRef(false);
   const activeCidRef = useRef('');
+  const localSentRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const liveRefreshRef = useRef<() => void>(() => undefined);
   const liveRefreshTimerRef = useRef<number | undefined>(undefined);
   const readWatermarksRef = useRef<ReadWatermarks>(loadReadWatermarks());
@@ -302,6 +303,21 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     )));
     setActiveCid(conversation.cid);
     setMobilePane('chat');
+  };
+
+  const conversationKey = (accountId: string, cid: string) => `${accountId}\u0000${cid}`;
+
+  const showSentMessage = (
+    accountId: string,
+    cid: string,
+    message: ChatMessage,
+  ) => {
+    const key = conversationKey(accountId, cid);
+    const pending = localSentRef.current.get(key) || [];
+    localSentRef.current.set(key, [...pending, message]);
+    if (activeAccountId === accountId && activeCidRef.current === cid) {
+      setMessages((current) => [...current, message]);
+    }
   };
 
   const toggleBrowserAlerts = async () => {
@@ -417,7 +433,27 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     try {
       const result = await getChatMessages(accountId, cid);
       if (activeCidRef.current !== cid) return;
-      setMessages(result.messages || []);
+      const fetched = result.messages || [];
+      const key = conversationKey(accountId, cid);
+      const matchedRemote = new Set<number>();
+      const pending = (localSentRef.current.get(key) || []).filter((sent) => {
+        const matchIndex = fetched.findIndex((remote, index) => (
+          !matchedRemote.has(index) && remote.isSelf && (
+            (sent.messageId && remote.messageId === sent.messageId)
+            || (
+              remote.type === sent.type
+              && remote.text === sent.text
+              && remote.images.join('|') === sent.images.join('|')
+              && Math.abs(remote.time - sent.time) < 120_000
+            )
+          )
+        ));
+        if (matchIndex < 0) return true;
+        matchedRemote.add(matchIndex);
+        return false;
+      });
+      localSentRef.current.set(key, pending);
+      setMessages([...fetched, ...pending].sort((left, right) => left.time - right.time));
       if (isActive && view === 'messages' && document.visibilityState === 'visible'
         && (mobilePane === 'chat' || window.matchMedia('(min-width: 1024px)').matches)) {
         const ids = (result.messages || [])
@@ -654,10 +690,20 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     let failure = '';
     try {
       if (text) {
-        await sendChatMessage(activeAccountId, {
+        const result = await sendChatMessage(activeAccountId, {
           cid: activeConversation.cid,
           to_user_id: activeConversation.otherUserId,
           text,
+        });
+        showSentMessage(activeAccountId, activeConversation.cid, {
+          messageId: result.data?.messageId || `local-${crypto.randomUUID()}`,
+          senderId: activeAccount?.xianyuUserId || activeAccountId,
+          senderName: accountName(activeAccount),
+          isSelf: true,
+          type: 'text',
+          text,
+          images: [],
+          time: Date.now(),
         });
       }
       // 图片跟在文字后面逐张发：一次发一批既容易超时，失败了也说不清是哪张

@@ -1658,6 +1658,8 @@ async def send_chat_message(
         f"【{cookie_id}】后台用户 {current_user.get('username')} 人工发送闲鱼消息，"
         f"会话={request.cid}, 对方={request.to_user_id}, 长度={len(request.text)}"
     )
+    from app.chat_live_events import publish
+    publish(cookie_id, request.cid.strip().split("@")[0])
     return {"success": True, "message": "发送成功", "data": {"messageId": message_id}}
 
 
