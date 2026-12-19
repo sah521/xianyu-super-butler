@@ -1297,12 +1297,13 @@ export const getChatAccounts = async (): Promise<ChatAccount[]> => {
 export const getChatConversations = async (
   cookieId: string,
   cursor?: number,
-  limit: number = 30
+  limit: number = 30,
+  fresh: boolean = false,
 ): Promise<{ conversations: ChatConversation[]; hasMore: boolean; nextCursor?: number }> => {
   const response = await get<{
     success: boolean;
     data: { conversations: ChatConversation[]; hasMore: boolean; nextCursor?: number };
-  }>(`/chat/conversations/${encodeURIComponent(cookieId)}`, { cursor, limit });
+  }>(`/chat/conversations/${encodeURIComponent(cookieId)}`, { cursor, limit, fresh });
   return response.data;
 };
 

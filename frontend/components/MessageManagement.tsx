@@ -359,7 +359,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     }
   };
 
-  const loadConversations = async (silent = false) => {
+  const loadConversations = async (silent = false, fresh = false) => {
     const requestNumber = ++conversationRequestRef.current;
     if (!activeAccountId) {
       setConversations([]);
@@ -367,7 +367,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     }
     if (!silent) setConversationsLoading(true);
     try {
-      const result = await getChatConversations(activeAccountId);
+      const result = await getChatConversations(activeAccountId, undefined, 30, fresh);
       if (requestNumber !== conversationRequestRef.current) return;
       const incoming = result.conversations || [];
       const previous = lastConversationsRef.current.get(activeAccountId);
@@ -481,7 +481,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   };
 
   liveRefreshRef.current = () => {
-    void loadConversations(true);
+    void loadConversations(true, true);
     if (activeCidRef.current) void loadMessages(true);
   };
 
@@ -551,6 +551,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     let socket: WebSocket | undefined;
     let reconnectTimer: number | undefined;
     let heartbeatTimer: number | undefined;
+    let followupTimer: number | undefined;
     let lastActivity = Date.now();
     let attempt = 0;
     const refresh = () => {
@@ -580,7 +581,15 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
         lastActivity = Date.now();
         try {
           const payload = JSON.parse(event.data);
-          if (payload.event === 'message') refresh();
+          if (payload.event === 'message') {
+            refresh();
+            if (followupTimer === undefined) {
+              followupTimer = window.setTimeout(() => {
+                followupTimer = undefined;
+                liveRefreshRef.current();
+              }, 5500);
+            }
+          }
         } catch {
           // Ignore malformed hints; reconnect and visibility refresh still recover state.
         }
@@ -603,6 +612,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       stopped = true;
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
+      if (followupTimer !== undefined) window.clearTimeout(followupTimer);
       if (liveRefreshTimerRef.current !== undefined) window.clearTimeout(liveRefreshTimerRef.current);
       socket?.close();
       document.removeEventListener('visibilitychange', resume);

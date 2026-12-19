@@ -1332,8 +1332,8 @@ def _get_owned_chat_account(cookie_id: str, current_user: Dict[str, Any]) -> str
 class _AccountRequestDedup:
     """把短时间内重复的同一账号请求合并成一次。
 
-    消息与会话列表在前端是轮询的，多开标签页、或前后端各自重试时，同一份数据
-    会被反复经 WebSocket 透传到闲鱼，很容易把账号打到限流（429 flow controled）。
+    多标签页和短时间内的重复刷新会把同一份请求反复透传到闲鱼，
+    容易触发账号限流（429 flow controled）。
     这里做两件事：
     1. 正在执行的相同请求直接复用同一个 Future，不再发第二次；
     2. 结果按 TTL 短暂缓存；命中限流时用更长的 TTL，避免雪上加霜。
@@ -1359,9 +1359,9 @@ class _AccountRequestDedup:
         while len(self._cache) > self.MAX_ENTRIES:
             self._cache.popitem(last=False)
 
-    async def run(self, key: str, factory):
+    async def run(self, key: str, factory, *, fresh: bool = False):
         cached = self._cache.get(key)
-        if cached and cached[0] > time.monotonic():
+        if not fresh and cached and cached[0] > time.monotonic():
             return cached[1]
 
         pending = self._pending.get(key)
@@ -1526,17 +1526,18 @@ async def get_chat_conversations(
     cookie_id: str,
     cursor: Optional[int] = Query(None),
     limit: int = Query(30, ge=1, le=100),
+    fresh: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     _get_owned_chat_account(cookie_id, current_user)
-    # 走去重：会话列表是前端轮询的，多标签页并发时同一份数据会被重复
-    # 透传到闲鱼，容易触发账号限流
+    # 多标签页请求仍去重；实时事件刷新跳过结果缓存以取得最新未读数。
     body = await account_request_dedup.run(
         f"conversations|{cookie_id}|{cursor}|{limit}",
         lambda: _run_on_account_loop(
             cookie_id,
             lambda instance: instance.get_im_conversations(cursor, limit),
         ),
+        fresh=fresh,
     )
     if isinstance(body, dict) and (body.get("reason") or body.get("code") == "400600001"):
         reason = body.get("developerMessage") or body.get("reason") or body.get("code")
