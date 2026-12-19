@@ -1322,6 +1322,13 @@ export const getChatMessages = async (
   return response.data;
 };
 
+export const markChatMessagesRead = async (
+  cookieId: string,
+  messageIds: string[],
+): Promise<void> => {
+  await post(`/chat/read/${encodeURIComponent(cookieId)}`, { message_ids: messageIds });
+};
+
 export const sendChatMessage = async (
   cookieId: string,
   data: { cid: string; to_user_id: string; text: string }

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, Body, Query, Request
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, Body, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -1300,6 +1300,10 @@ class ChatSendMessageRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
 
 
+class ChatReadRequest(BaseModel):
+    message_ids: List[str] = Field(..., max_length=100)
+
+
 def verify_api_key(api_key: str) -> bool:
     """验证API秘钥"""
     try:
@@ -1485,6 +1489,38 @@ async def get_chat_accounts(current_user: Dict[str, Any] = Depends(get_current_u
     return {"success": True, "data": result}
 
 
+@app.websocket("/chat/live/{cookie_id}")
+async def chat_live(websocket: WebSocket, cookie_id: str):
+    # Browser WebSocket cannot send an Authorization header. Use a subprotocol
+    # token so it does not appear in the URL or routine access logs.
+    protocols = websocket.scope.get("subprotocols") or []
+    token = protocols[1] if len(protocols) == 2 and protocols[0] == "chat-live" else ""
+    user = SESSION_TOKENS.get(token)
+    if not user or time.time() - user["timestamp"] > TOKEN_EXPIRE_TIME:
+        await websocket.close(code=4401)
+        return
+    if cookie_id not in db_manager.get_all_cookies(user["user_id"]):
+        await websocket.close(code=4403)
+        return
+
+    from app.chat_live_events import subscribe, unsubscribe
+
+    await websocket.accept(subprotocol="chat-live")
+    subscriber = subscribe(cookie_id)
+    _, queue = subscriber
+    try:
+        while True:
+            try:
+                cid = await asyncio.wait_for(queue.get(), timeout=25)
+                await websocket.send_json({"event": "message", "cid": cid})
+            except asyncio.TimeoutError:
+                await websocket.send_json({"event": "ping"})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        unsubscribe(cookie_id, subscriber)
+
+
 @app.get("/chat/conversations/{cookie_id}")
 async def get_chat_conversations(
     cookie_id: str,
@@ -1578,6 +1614,25 @@ async def get_chat_messages(
             "nextCursor": pick("nextCursor"),
         },
     }
+
+
+@app.post("/chat/read/{cookie_id}")
+async def mark_chat_read(
+    cookie_id: str,
+    request: ChatReadRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    _get_owned_chat_account(cookie_id, current_user)
+    ids = list(dict.fromkeys(
+        value.strip() for value in request.message_ids
+        if value.strip().endswith(".PNM")
+    ))
+    if ids:
+        await _run_on_account_loop(
+            cookie_id,
+            lambda instance: instance.mark_im_messages_read(ids),
+        )
+    return {"success": True}
 
 
 @app.post("/chat/send/{cookie_id}")

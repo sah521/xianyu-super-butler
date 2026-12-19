@@ -40,6 +40,7 @@ import {
   getItems,
   getMessageFilters,
   getQuickPhrases,
+  markChatMessagesRead,
   sendChatImage,
   sendChatMessage,
   useQuickPhrase,
@@ -51,10 +52,6 @@ import { EmptyState, Popover, SectionHeader } from './ui';
 type View = 'messages' | 'filters';
 type MobilePane = 'list' | 'chat';
 
-// 轮询间隔。会话列表与消息都要经 WebSocket 透传到闲鱼，频率过高会把账号
-// 打到限流（429 flow controled）；聊天场景 10 秒的延迟是可接受的。
-const CONVERSATION_POLL_MS = 10000;
-const MESSAGE_POLL_MS = 10000;
 const READ_WATERMARKS_STORAGE_KEY = 'xianyu-message-read-watermarks-v2';
 const MAX_READ_WATERMARKS = 500;
 // 一次最多带几张图：闲鱼 App 一次也就能发十来张，太多张既没场景又容易把
@@ -194,6 +191,9 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
   const [activeCid, setActiveCid] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [browserAlerts, setBrowserAlerts] = useState(
+    () => window.localStorage.getItem('chat-browser-alerts') === '1',
+  );
   const [query, setQuery] = useState('');
   const [searchInputUnlocked, setSearchInputUnlocked] = useState(false);
   const [searchInputName] = useState(
@@ -215,7 +215,12 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputTouchedRef = useRef(false);
   const activeCidRef = useRef('');
+  const liveRefreshRef = useRef<() => void>(() => undefined);
+  const liveRefreshTimerRef = useRef<number | undefined>(undefined);
   const readWatermarksRef = useRef<ReadWatermarks>(loadReadWatermarks());
+  const reportedReadIdsRef = useRef<Set<string>>(new Set());
+  const lastConversationsRef = useRef<Map<string, ChatConversation[]>>(new Map());
+  const originalTitleRef = useRef(document.title);
   // 预览 URL 的释放要按最新 state 来，所以留一份 ref 快照给卸载清理用
   const pendingImagesRef = useRef<PendingImage[]>(pendingImages);
   pendingImagesRef.current = pendingImages;
@@ -299,6 +304,27 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     setMobilePane('chat');
   };
 
+  const toggleBrowserAlerts = async () => {
+    if (browserAlerts) {
+      window.localStorage.setItem('chat-browser-alerts', '0');
+      setBrowserAlerts(false);
+      return;
+    }
+    if (!('Notification' in window)) {
+      notify('当前浏览器不支持系统通知', 'warning');
+      return;
+    }
+    const permission = Notification.permission === 'default'
+      ? await Notification.requestPermission()
+      : Notification.permission;
+    if (permission !== 'granted') {
+      notify('请在浏览器设置中允许本站通知', 'warning');
+      return;
+    }
+    window.localStorage.setItem('chat-browser-alerts', '1');
+    setBrowserAlerts(true);
+  };
+
   const loadAccounts = async () => {
     setAccountsLoading(true);
     try {
@@ -324,6 +350,25 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     try {
       const result = await getChatConversations(activeAccountId);
       const incoming = result.conversations || [];
+      const previous = lastConversationsRef.current.get(activeAccountId);
+      if (previous && browserAlerts && document.visibilityState === 'hidden'
+        && 'Notification' in window && Notification.permission === 'granted') {
+        const oldByCid = new Map<string, ChatConversation>(
+          previous.map((item): [string, ChatConversation] => [item.cid, item]),
+        );
+        const newest = incoming.find((item) => {
+          const old = oldByCid.get(item.cid);
+          return item.unreadCount > 0
+            && (!old || item.lastMessageTime > old.lastMessageTime);
+        });
+        if (newest) {
+          const notice = new Notification(`闲鱼新消息 · ${newest.otherUserName || '买家'}`, {
+            body: newest.lastMessageSummary || '收到一条新消息',
+          });
+          notice.onclick = () => { window.focus(); notice.close(); };
+        }
+      }
+      lastConversationsRef.current.set(activeAccountId, incoming);
       const currentCid = activeCidRef.current;
       const nextCid = incoming.some((conversation) => conversation.cid === currentCid)
         ? currentCid
@@ -366,15 +411,37 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       setMessages([]);
       return;
     }
+    const accountId = activeAccountId;
+    const cid = activeCid;
     if (!silent) setMessagesLoading(true);
     try {
-      const result = await getChatMessages(activeAccountId, activeCid);
+      const result = await getChatMessages(accountId, cid);
+      if (activeCidRef.current !== cid) return;
       setMessages(result.messages || []);
+      if (isActive && view === 'messages' && document.visibilityState === 'visible'
+        && (mobilePane === 'chat' || window.matchMedia('(min-width: 1024px)').matches)) {
+        const ids = (result.messages || [])
+          .filter((message) => !message.isSelf && message.type !== 'system'
+            && message.messageId.endsWith('.PNM')
+            && !reportedReadIdsRef.current.has(`${accountId}:${message.messageId}`))
+          .map((message) => message.messageId);
+        if (ids.length) {
+          ids.forEach((id) => reportedReadIdsRef.current.add(`${accountId}:${id}`));
+          void markChatMessagesRead(accountId, ids).catch(() => {
+            ids.forEach((id) => reportedReadIdsRef.current.delete(`${accountId}:${id}`));
+          });
+        }
+      }
     } catch (error) {
       if (!silent) notify(`加载聊天记录失败：${(error as Error).message}`, 'error');
     } finally {
       if (!silent) setMessagesLoading(false);
     }
+  };
+
+  liveRefreshRef.current = () => {
+    void loadConversations(true);
+    if (activeCidRef.current) void loadMessages(true);
   };
 
   const loadFilters = async () => {
@@ -426,22 +493,94 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   useEffect(() => {
     if (!isActive || view !== 'messages' || !activeAccountId) return undefined;
     void loadConversations(true);
-    // 10 秒一轮。原来 3 秒刷一次，每条请求都要经 WebSocket 转发到闲鱼，
-    // 多开几个标签页就会把账号打到 429（flow controled），表现为消息加载失败。
-    const timer = window.setInterval(() => void loadConversations(true), CONVERSATION_POLL_MS);
-    return () => window.clearInterval(timer);
+    return undefined;
   }, [isActive, view, activeAccountId, mobilePane]);
 
   useEffect(() => {
     if (!isActive || view !== 'messages' || !activeAccountId || !activeCid) return undefined;
     void loadMessages(true);
-    const timer = window.setInterval(() => void loadMessages(true), MESSAGE_POLL_MS);
-    return () => window.clearInterval(timer);
+    return undefined;
   }, [isActive, view, activeAccountId, activeCid]);
+
+  useEffect(() => {
+    if (!isActive || view !== 'messages' || !activeAccountId) return undefined;
+    const token = window.localStorage.getItem('auth_token');
+    if (!token) return undefined;
+    let stopped = false;
+    let socket: WebSocket | undefined;
+    let reconnectTimer: number | undefined;
+    let heartbeatTimer: number | undefined;
+    let lastActivity = Date.now();
+    let attempt = 0;
+    const refresh = () => {
+      if (liveRefreshTimerRef.current !== undefined) window.clearTimeout(liveRefreshTimerRef.current);
+      liveRefreshTimerRef.current = window.setTimeout(() => liveRefreshRef.current(), 800);
+    };
+    const connect = () => {
+      if (stopped) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      socket = new WebSocket(
+        `${protocol}//${window.location.host}/chat/live/${encodeURIComponent(activeAccountId)}`,
+        ['chat-live', token],
+      );
+      socket.onopen = () => {
+        attempt = 0;
+        lastActivity = Date.now();
+        if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
+        heartbeatTimer = window.setInterval(() => {
+          if (Date.now() - lastActivity > 60000) socket?.close();
+        }, 15000);
+        refresh();
+      };
+      socket.onmessage = (event) => {
+        lastActivity = Date.now();
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.event === 'message') refresh();
+        } catch {
+          // Ignore malformed hints; reconnect and visibility refresh still recover state.
+        }
+      };
+      socket.onclose = (event) => {
+        if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
+        if (stopped || event.code === 4401 || event.code === 4403) return;
+        const delay = Math.min(1000 * 2 ** attempt, 30000);
+        attempt = Math.min(attempt + 1, 5);
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    };
+    connect();
+    const resume = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
+      if (liveRefreshTimerRef.current !== undefined) window.clearTimeout(liveRefreshTimerRef.current);
+      socket?.close();
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+    };
+  }, [isActive, view, activeAccountId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  useEffect(() => {
+    if (!isActive || view !== 'messages') {
+      document.title = originalTitleRef.current;
+      return;
+    }
+    const unread = conversations.reduce((sum, item) => sum + Math.max(0, item.unreadCount), 0);
+    document.title = unread > 0
+      ? `(${unread > 99 ? '99+' : unread}) ${originalTitleRef.current}`
+      : originalTitleRef.current;
+    return () => { document.title = originalTitleRef.current; };
+  }, [conversations, isActive, view]);
 
   useEffect(() => {
     // Chromium 和部分密码管理器会无视 autocomplete="off"，把本站保存的
@@ -655,6 +794,17 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
             <RefreshCw className={`h-4 w-4 ${
               accountsLoading || conversationsLoading ? 'animate-spin' : ''
             }`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleBrowserAlerts()}
+            title={browserAlerts ? '关闭浏览器消息通知' : '开启浏览器消息通知'}
+            aria-label={browserAlerts ? '关闭浏览器消息通知' : '开启浏览器消息通知'}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)] ${
+              browserAlerts ? 'text-[var(--brand)]' : 'text-[var(--text-soft)]'
+            }`}
+          >
+            <BellRing className="h-4 w-4" />
           </button>
           <button
             type="button"

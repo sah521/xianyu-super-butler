@@ -6968,6 +6968,28 @@ class XianyuLive:
         )
         return response.get("body", {}) if isinstance(response, dict) else {}
 
+    async def mark_im_messages_read(self, message_ids):
+        """Report platform message IDs as read, one at a time."""
+        ids = list(dict.fromkeys(
+            str(value).strip() for value in message_ids
+            if str(value).strip().endswith(".PNM")
+        ))
+        for message_id in ids[:100]:
+            response = await self._send_im_request(
+                "/r/MessageStatus/read", [[message_id]], timeout=10
+            )
+            body = response.get("body", {}) if isinstance(response, dict) else {}
+            if isinstance(body, dict):
+                code = body.get("code")
+                rejected = body.get("reason")
+                try:
+                    rejected = rejected or (code is not None and int(code) >= 400)
+                except (TypeError, ValueError):
+                    pass
+                if rejected:
+                    reason = body.get("developerMessage") or body.get("reason") or code
+                    raise RuntimeError(f"闲鱼已读回执失败: {reason}")
+
     async def send_im_text(self, cid, toid, text):
         text = str(text or "").strip()
         if not text:
@@ -10179,6 +10201,14 @@ class XianyuLive:
                 logger.error(f"消息格式错误，期望字典但得到: {type(message)}")
                 logger.warning(f"消息内容: {message}")
                 return
+
+            # 平台消息刚解密就提醒管理页面；订单详情等后续处理可能耗时。
+            if self.is_chat_message(message):
+                payload = message.get("1")
+                raw_cid = payload.get("2") if isinstance(payload, dict) else None
+                if raw_cid:
+                    from app.chat_live_events import publish
+                    publish(self.cookie_id, str(raw_cid).split("@")[0])
 
             # 【消息接收标识】记录收到消息的时间，用于控制Cookie刷新
             self.last_message_received_time = time.time()
