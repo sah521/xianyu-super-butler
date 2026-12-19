@@ -218,6 +218,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const activeCidRef = useRef('');
   const conversationRequestRef = useRef(0);
   const conversationOwnerRef = useRef('');
+  const explicitlyOpenedRef = useRef('');
   const messageRequestRef = useRef(0);
   const localSentRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const liveRefreshRef = useRef<() => void>(() => undefined);
@@ -302,6 +303,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   };
 
   const openConversation = (conversation: ChatConversation) => {
+    explicitlyOpenedRef.current = readWatermarkKey(activeAccountId, conversation.cid);
     rememberConversationRead(conversation);
     activeCidRef.current = conversation.cid;
     setConversations((current) => current.map((item) => (
@@ -503,6 +505,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       const normalized = incoming.map((conversation) => {
         const isOpen = isActive
           && conversation.cid === nextCid
+          && explicitlyOpenedRef.current === readWatermarkKey(activeAccountId, conversation.cid)
           && (
             mobilePane === 'chat'
             || window.matchMedia('(min-width: 1024px)').matches
@@ -567,7 +570,9 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       });
       localSentRef.current.set(key, pending);
       setMessages([...fetched, ...pending].sort((left, right) => left.time - right.time));
-      if (isActive && view === 'messages' && document.visibilityState === 'visible'
+      if (isActive && view === 'messages'
+        && explicitlyOpenedRef.current === readWatermarkKey(accountId, cid)
+        && document.visibilityState === 'visible'
         && (mobilePane === 'chat' || window.matchMedia('(min-width: 1024px)').matches)) {
         const ids = (result.messages || [])
           .filter((message) => !message.isSelf && message.type !== 'system'
@@ -629,10 +634,12 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
 
   useEffect(() => {
     activeCidRef.current = '';
+    explicitlyOpenedRef.current = '';
     setActiveCid('');
+    setConversations([]);
     setMessages([]);
     setMobilePane('list');
-    if (isActive) void loadConversations();
+    if (isActive) void loadConversations(false, true);
   }, [isActive, activeAccountId]);
 
   useEffect(() => {
