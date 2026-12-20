@@ -1599,6 +1599,7 @@ async def get_chat_messages(
     cid: str,
     cursor: Optional[int] = Query(None),
     limit: int = Query(50, ge=1, le=100),
+    fresh: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     _get_owned_chat_account(cookie_id, current_user)
@@ -1608,6 +1609,7 @@ async def get_chat_messages(
             cookie_id,
             lambda instance: instance.get_im_messages(cid, cursor, limit),
         ),
+        fresh=fresh,
     )
     if isinstance(body, dict) and body.get("reason"):
         reason = body.get("developerMessage") or body.get("reason")

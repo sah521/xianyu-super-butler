@@ -538,7 +538,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     }
   };
 
-  const loadMessages = async (silent = false) => {
+  const loadMessages = async (silent = false, fresh = false) => {
     const requestNumber = ++messageRequestRef.current;
     if (!activeAccountId || !activeCid) {
       setMessages([]);
@@ -548,7 +548,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     const cid = activeCid;
     if (!silent) setMessagesLoading(true);
     try {
-      const result = await getChatMessages(accountId, cid);
+      const result = await getChatMessages(accountId, cid, undefined, 50, fresh);
       if (activeCidRef.current !== cid || requestNumber !== messageRequestRef.current) return;
       const fetched = result.messages || [];
       const key = conversationKey(accountId, cid);
@@ -599,7 +599,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
 
   liveRefreshRef.current = () => {
     void loadConversations(true, true);
-    if (activeCidRef.current) void loadMessages(true);
+    if (activeCidRef.current) void loadMessages(true, true);
   };
 
   const loadFilters = async () => {
@@ -678,7 +678,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       liveRefreshTimerRef.current = window.setTimeout(() => {
         liveRefreshTimerRef.current = undefined;
         liveRefreshRef.current();
-      }, 1800);
+      }, 150);
     };
     const connect = () => {
       if (stopped) return;

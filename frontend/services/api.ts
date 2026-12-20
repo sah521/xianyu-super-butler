@@ -1311,14 +1311,15 @@ export const getChatMessages = async (
   cookieId: string,
   cid: string,
   cursor?: number,
-  limit: number = 50
+  limit: number = 50,
+  fresh: boolean = false
 ): Promise<{ messages: ChatMessage[]; hasMore: boolean; nextCursor?: number }> => {
   const response = await get<{
     success: boolean;
     data: { messages: ChatMessage[]; hasMore: boolean; nextCursor?: number };
   }>(
     `/chat/messages/${encodeURIComponent(cookieId)}/${encodeURIComponent(cid)}`,
-    { cursor, limit }
+    { cursor, limit, fresh }
   );
   return response.data;
 };
