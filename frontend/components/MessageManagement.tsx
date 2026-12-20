@@ -249,6 +249,10 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const [savingFilters, setSavingFilters] = useState(false);
 
   const activeAccount = accounts.find((account) => account.accountId === activeAccountId);
+  const orderedAccounts = useMemo(
+    () => [...accounts].sort((left, right) => Number(right.connected) - Number(left.connected)),
+    [accounts],
+  );
   const activeConversation = conversations.find((conversation) => conversation.cid === activeCid);
 
   const itemMap = useMemo(
@@ -964,10 +968,10 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const renderMessages = () => (
     <div className="grid h-full min-h-0 overflow-hidden bg-[var(--surface)] lg:grid-cols-[356px_minmax(0,1fr)]">
       <aside className={`${mobilePane === 'chat' ? 'hidden lg:flex' : 'flex'} min-h-0 flex-col border-b border-[var(--border)] lg:border-b-0 lg:border-r`}>
-        <div className="flex min-h-[68px] shrink-0 items-center gap-1 border-b border-[var(--border)] px-2">
-          <div role="tablist" aria-label="消息账号" className="flex min-w-0 flex-1 gap-1 overflow-x-auto py-2">
+        <div className="shrink-0 border-b border-[var(--border)] px-2">
+          <div role="tablist" aria-label="消息账号" className="flex w-full gap-1 overflow-x-auto py-2">
             {accounts.length === 0 && <span className="px-2 text-sm text-[var(--text-soft)]">暂无账号</span>}
-            {accounts.map((account) => {
+            {orderedAccounts.map((account) => {
               const selected = account.accountId === activeAccountId;
               const unread = accountUnread[account.accountId] || 0;
               return (
@@ -978,7 +982,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
                   aria-selected={selected}
                   onClick={() => setActiveAccountId(account.accountId)}
                   title={`${accountName(account)} · ${account.connected ? '在线' : '离线'} · 最近 30 个会话未读 ${unread} 条`}
-                  className={`flex h-10 max-w-40 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-semibold ${
+                  className={`flex h-10 min-w-0 flex-none basis-[calc((100%-0.5rem)/3)] items-center gap-1 rounded-lg border px-2 text-xs font-semibold ${
                     selected
                       ? 'border-[var(--brand)] bg-[var(--surface-hover)] text-[var(--brand)]'
                       : 'border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-hover)]'
@@ -995,6 +999,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
               );
             })}
           </div>
+          <div className="flex justify-end gap-1 pb-1">
           <button
             type="button"
             onClick={() => void Promise.all([loadAccounts(), loadConversations()])}
@@ -1024,6 +1029,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
           >
             <Settings2 className="h-4 w-4" />
           </button>
+          </div>
         </div>
 
         <div className="border-b border-[var(--border)] p-3">
