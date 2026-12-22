@@ -4522,6 +4522,9 @@ def update_cookie_pause_duration(cid: str, update_data: PauseDurationUpdate, cur
         # 更新暂停时间
         success = db_manager.update_cookie_pause_duration(cid, update_data.pause_duration)
         if success:
+            if update_data.pause_duration == 0:
+                from XianyuAutoAsync import pause_manager
+                pause_manager.clear_account(cid)
             log_with_user('info', f"更新账号自动回复暂停时间: {cid} -> {update_data.pause_duration}分钟", current_user)
             return {
                 "message": "暂停时间更新成功",

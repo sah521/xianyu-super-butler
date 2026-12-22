@@ -120,6 +120,12 @@ class AutoReplyPauseManager:
         for key in expired:
             del self.paused_chats[key]
 
+    def clear_account(self, cookie_id: str):
+        """配置为 0 时立即解除该账号已有的会话暂停。"""
+        for key in list(self.paused_chats):
+            if key[0] == str(cookie_id):
+                self.paused_chats.pop(key, None)
+
 
 # 全局暂停管理器实例
 pause_manager = AutoReplyPauseManager()
@@ -6844,6 +6850,7 @@ class XianyuLive:
         await ws.send(json.dumps(msg))
 
     async def send_msg(self, ws, cid, toid, text):
+        sent_text = str(text)
         text = {
             "contentType": 1,
             "text": {
@@ -6888,6 +6895,15 @@ class XianyuLive:
             ]
         }
         await ws.send(json.dumps(msg))
+        # 闲鱼会把自动发送的消息同步推回本账号；回显不属于人工接入。
+        if not hasattr(self, "_automatic_sent_echoes"):
+            self._automatic_sent_echoes = {}
+        now = time.monotonic()
+        self._automatic_sent_echoes = {
+            key: expires_at for key, expires_at in self._automatic_sent_echoes.items()
+            if expires_at > now
+        }
+        self._automatic_sent_echoes[(str(cid), sent_text)] = now + 60
 
     def _resolve_im_response(self, message_data):
         """Resolve a pending IM request when the server echoes its mid."""
@@ -10483,10 +10499,14 @@ class XianyuLive:
 
             # 判断消息方向
             if send_user_id == self.myid:
-                logger.info(f"[{msg_time}] 【手动发出】 商品({item_id}): {send_message}")
-
-                # 暂停该chat_id的自动回复10分钟
-                pause_manager.pause_chat(chat_id, self.cookie_id)
+                echoes = getattr(self, "_automatic_sent_echoes", {})
+                echo_key = (str(chat_id), str(send_message))
+                expires_at = echoes.pop(echo_key, 0)
+                if expires_at <= time.monotonic():
+                    logger.info(f"[{msg_time}] 【手动发出】 商品({item_id}): {send_message}")
+                    pause_manager.pause_chat(chat_id, self.cookie_id)
+                else:
+                    logger.info(f"【{self.cookie_id}】自动发送消息回显，不暂停 chat_id {chat_id}")
 
                 return
             else:
